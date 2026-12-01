@@ -44,5 +44,6 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Claude Code
-.claude/
+# Claude Code (скиллы проекта коммитим, остальное — локальное)
+.claude/*
+!.claude/skills/
