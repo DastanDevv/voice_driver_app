@@ -7,7 +7,7 @@ void main() {
   test('1. создай задачу купить молоко завтра', () {
     final c = engine.parse('создай задачу купить молоко завтра');
     expect(c.intentCode, 'create_task');
-    expect(c.confidence, 0.9);
+    expect(c.confidence, 1.0);
     expect(c.entities['title'], 'купить молоко');
     expect(c.entities['date'], 'tomorrow');
   });
@@ -15,7 +15,7 @@ void main() {
   test('2. покажи важные задачи', () {
     final c = engine.parse('покажи важные задачи');
     expect(c.intentCode, 'show_tasks');
-    expect(c.confidence, 0.9);
+    expect(c.confidence, 1.0);
     expect(c.entities['priority'], 'high');
   });
 
@@ -32,11 +32,11 @@ void main() {
     expect(c.entities['delay_hours'], 2);
   });
 
-  test('5. отметь задачу выполненной (V3: name match)', () {
+  test('5. отметь задачу выполненной → без названия', () {
     final c = engine.parse('отметь задачу выполненной');
     expect(c.intentCode, 'complete_task');
-    expect(c.confidence, 0.85);
-    expect(c.entities['title_query'], 'выполненной');
+    expect(c.confidence, 1.0);
+    expect(c.entities['title_query'], isNull);
   });
 
   test('покажи важные задачи на завтра (комбинированные фильтры)', () {

@@ -137,9 +137,10 @@ class TaskCubit extends Cubit<TaskState> {
   }
 
   void toggleLastTask() {
-    if (state.tasks.isEmpty) return;
-    final id = state.tasks.last.id;
-    unawaited(toggleCompleted(id));
+    // Только невыполненные: иначе «выполни» снимет отметку с готовой задачи.
+    final active = state.tasks.where((t) => !t.isCompleted);
+    if (active.isEmpty) return;
+    unawaited(toggleCompleted(active.last.id));
   }
 
   /// Поиск задач по подстроке в заголовке.

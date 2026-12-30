@@ -22,12 +22,20 @@ class RunOutcome {
     required this.command,
     required this.tree,
     required this.execution,
+    this.parseTime = Duration.zero,
+    this.executeTime = Duration.zero,
   });
 
   final String rawText;
   final SemanticCommand command;
   final SemanticTree tree;
   final ExecutionResult execution;
+
+  /// Разбор фразы, контекст и построение дерева.
+  final Duration parseTime;
+
+  /// Выполнение целиком; для `ui_tap` включает паузу после нажатия.
+  final Duration executeTime;
 }
 
 /// Склейка: текст → split → parse → context → tree → execute.
@@ -43,6 +51,7 @@ class SemanticCommandRunner {
     SemanticTreeBuilder? treeBuilder,
     PipelineEventBus? eventBus,
     this.onCommandResolved,
+    this.onOutcome,
   })  : _nlp = nlp ?? RussianNlpEngine(),
         _executor = executor,
         _contextManager = contextManager ?? ContextManager(),
@@ -60,6 +69,9 @@ class SemanticCommandRunner {
   final PipelineEventBus eventBus;
 
   final OnCommandResolved? onCommandResolved;
+
+  /// Вызывается после выполнения каждой команды (запись экспериментов).
+  final void Function(RunOutcome outcome)? onOutcome;
 
   static const String demoPhrase = 'покажи задачи';
 
@@ -119,6 +131,7 @@ class SemanticCommandRunner {
 
   Future<RunOutcome> _runSingle(String segment) async {
     eventBus.emit(PipelineStage.nlpParser, payload: segment);
+    final stopwatch = Stopwatch()..start();
     final normalized = _nlp.normalize(segment);
     final parsed = _nlp.parse(segment);
 
@@ -126,29 +139,51 @@ class SemanticCommandRunner {
       PipelineStage.contextManager,
       payload: parsed.intentCode,
     );
-    final resolved = _contextManager.applyContext(parsed);
+    var resolved = _contextManager.applyContext(parsed);
 
-    final tree = _treeBuilder.build(
+    var tree = _treeBuilder.build(
       rawText: segment,
       normalizedText: normalized,
       command: resolved,
       tokens: normalized.split(' ').where((t) => t.isNotEmpty).toList(),
     );
+    final parseTime = stopwatch.elapsed;
     eventBus.emit(
       PipelineStage.semanticTree,
       payload: 'узлов: ${tree.nodeCount}',
     );
 
     eventBus.emit(PipelineStage.executor, payload: resolved.intentCode);
-    final result = await _executor.execute(resolved);
+    stopwatch.reset();
+    final result = await _executor.execute(resolved, tree: tree);
+    final executeTime = stopwatch.elapsed;
+
+    // Для нажатия уверенность — вычисленная оценка совпадения деревьев.
+    if (resolved.intentCode == 'ui_tap') {
+      resolved = SemanticCommand(
+        intentCode: resolved.intentCode,
+        entities: resolved.entities,
+        confidence: (result.data['score'] as double?) ?? 0,
+      );
+      tree = _treeBuilder.build(
+        rawText: segment,
+        normalizedText: normalized,
+        command: resolved,
+        tokens: tree.tokens,
+      );
+    }
 
     onCommandResolved?.call(segment, resolved, tree);
 
-    return RunOutcome(
+    final outcome = RunOutcome(
       rawText: segment,
       command: resolved,
       tree: tree,
       execution: result,
+      parseTime: parseTime,
+      executeTime: executeTime,
     );
+    onOutcome?.call(outcome);
+    return outcome;
   }
 }

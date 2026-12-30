@@ -118,6 +118,18 @@ class SemanticTreeBuilder {
       );
     }
 
+    final uiTarget = e['ui_target'];
+    if (uiTarget is String && uiTarget.isNotEmpty) {
+      object.addChild(
+        SemanticNode(
+          type: SemanticNodeType.value,
+          label: '«$uiTarget»',
+          value: uiTarget,
+          payload: {'field': 'ui_target'},
+        ),
+      );
+    }
+
     final target = e['target'];
     if (target is String && target.isNotEmpty) {
       object.addChild(
@@ -198,6 +210,25 @@ class SemanticTreeBuilder {
               type: SemanticNodeType.value,
               label: priority == 'high' ? 'высокий' : priority,
               value: priority,
+            ),
+          ],
+        ),
+      );
+    }
+
+    final uiScope = e['ui_scope'];
+    if (uiScope is String && uiScope.isNotEmpty) {
+      out.add(
+        SemanticNode(
+          type: SemanticNodeType.modifier,
+          label: 'в карточке',
+          payload: {'kind': 'ui_scope'},
+          children: [
+            SemanticNode(
+              type: SemanticNodeType.value,
+              label: '«$uiScope»',
+              value: uiScope,
+              payload: {'field': 'ui_scope'},
             ),
           ],
         ),
@@ -299,6 +330,11 @@ class SemanticTreeBuilder {
         return const _IntentSpec(
           actionLabel: 'переключить',
           objectLabel: 'тема',
+        );
+      case 'ui_tap':
+        return const _IntentSpec(
+          actionLabel: 'нажать',
+          objectLabel: 'элемент',
         );
       case 'undo':
         return const _IntentSpec(actionLabel: 'отменить');

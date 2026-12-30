@@ -76,6 +76,11 @@ class VoiceCommandCoordinator {
         onPartial: (partial) {
           partialTranscript.value = partial;
         },
+        onEndedWithoutResult: () {
+          listening.value = false;
+          partialTranscript.value = '';
+          _scheduleWakeRestart();
+        },
       );
     } catch (e, st) {
       debugPrint('[Voice] startListening failed: $e\n$st');
@@ -192,6 +197,13 @@ class VoiceCommandCoordinator {
           if (_containsWakeWord(lower)) {
             partialTranscript.value = partial;
           }
+        },
+        onEndedWithoutResult: () {
+          // Тишина: без сброса флага цикл больше не перезапустится.
+          if (!_wakeListening) return;
+          _wakeListening = false;
+          partialTranscript.value = '';
+          _scheduleWakeRestart();
         },
       );
     } catch (e, st) {

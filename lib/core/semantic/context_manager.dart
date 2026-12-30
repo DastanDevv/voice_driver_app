@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 
 import 'semantic_command.dart';
@@ -43,7 +41,7 @@ class ContextManager {
         return SemanticCommand(
           intentCode: lastIntent,
           entities: merged,
-          confidence: math.min(incoming.confidence, 0.9),
+          confidence: incoming.confidence,
         );
       }
     }
@@ -65,7 +63,9 @@ class ContextManager {
       return;
     }
 
-    if (resolved.intentCode == 'unknown') {
+    // Нажатие кнопки — не тема диалога: «только важные» после него
+    // должно уточнять предыдущую команду.
+    if (resolved.intentCode == 'unknown' || resolved.intentCode == 'ui_tap') {
       return;
     }
 

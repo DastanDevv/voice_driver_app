@@ -243,6 +243,11 @@ class _TaskListPageState extends State<TaskListPage>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // HomeShell использует extendBody: высота плавающего меню приходит в padding,
+    // а Scaffold позиционирует FAB только по viewPadding — добавляем разницу.
+    final media = MediaQuery.of(context);
+    final navBarInset = (media.padding.bottom - media.viewPadding.bottom)
+        .clamp(0.0, double.infinity);
     final listening = widget.voiceCoordinator.listening.value;
     final voiceProcessing = widget.voiceCoordinator.processing.value;
     final processing = voiceProcessing || _scriptBusy;
@@ -407,7 +412,12 @@ class _TaskListPageState extends State<TaskListPage>
                               key: ValueKey(
                                 '${state.tasks.length}_$_filter$_sortMode',
                               ),
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 180),
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                8,
+                                16,
+                                180 + navBarInset,
+                              ),
                               children: [
                                 if (state.errorMessage != null)
                                   Padding(
@@ -473,34 +483,37 @@ class _TaskListPageState extends State<TaskListPage>
             ),
         ],
       ),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _GradientFab(
-            heroTag: 'add_task',
-            onPressed: _showAddDialog,
-            tooltip: AppStrings.addTaskTooltip,
-            mini: true,
-            child: const Icon(Icons.add_rounded),
-          ),
-          const SizedBox(height: 16),
-          Tooltip(
-            message: AppStrings.voiceHoldHint,
-            child: Semantics(
-              button: true,
-              label: AppStrings.voiceHoldHint,
-              child: _VoiceFab(
-                listening: listening,
-                pulse: _pulseController,
-                onDown: () =>
-                    unawaited(widget.voiceCoordinator.handlePointerDown()),
-                onUp: () =>
-                    unawaited(widget.voiceCoordinator.handlePointerUp()),
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: navBarInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _GradientFab(
+              heroTag: 'add_task',
+              onPressed: _showAddDialog,
+              tooltip: AppStrings.addTaskTooltip,
+              mini: true,
+              child: const Icon(Icons.add_rounded),
+            ),
+            const SizedBox(height: 16),
+            Tooltip(
+              message: AppStrings.voiceHoldHint,
+              child: Semantics(
+                button: true,
+                label: AppStrings.voiceHoldHint,
+                child: _VoiceFab(
+                  listening: listening,
+                  pulse: _pulseController,
+                  onDown: () =>
+                      unawaited(widget.voiceCoordinator.handlePointerDown()),
+                  onUp: () =>
+                      unawaited(widget.voiceCoordinator.handlePointerUp()),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );

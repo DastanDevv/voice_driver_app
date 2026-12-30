@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../features/tasks/presentation/cubit/task_cubit.dart';
+import '../ui_tree/ui_node.dart';
+import '../ui_tree/ui_tree_matcher.dart';
 import 'semantic_command.dart';
+import 'semantic_node.dart';
 
 /// Результат выполнения команды (для динамических TTS-ответов).
 class ExecutionResult {
@@ -20,11 +23,22 @@ class ExecutionResult {
 
 /// Выполнение семантической команды через [TaskCubit] (без UI).
 class CommandExecutor {
-  CommandExecutor(this._taskCubit);
+  CommandExecutor(
+    this._taskCubit, {
+    UiTreeController? uiTree,
+    UiTreeMatcher uiMatcher = const UiTreeMatcher(),
+  })  : _uiTree = uiTree,
+        _uiMatcher = uiMatcher;
 
   final TaskCubit _taskCubit;
+  final UiTreeController? _uiTree;
+  final UiTreeMatcher _uiMatcher;
 
-  Future<ExecutionResult> execute(SemanticCommand command) async {
+  /// [tree] обязателен для `ui_tap`: элемент ищется по дереву команды.
+  Future<ExecutionResult> execute(
+    SemanticCommand command, {
+    SemanticTree? tree,
+  }) async {
     switch (command.intentCode) {
       case 'show_tasks':
         return _executeShowTasks(command);
@@ -44,7 +58,8 @@ class CommandExecutor {
         return ExecutionResult(
           intentCode: 'help',
           message: 'Я умею: создавать задачи, показывать, выполнять, удалять, '
-              'искать, считать, переключать тему и навигацию голосом.',
+              'искать, считать, нажимать кнопки, переключать тему '
+              'и навигацию голосом.',
         );
       case 'navigate':
         return ExecutionResult(
@@ -56,12 +71,67 @@ class CommandExecutor {
           intentCode: 'theme_toggle',
           data: {'theme': command.entities['theme']},
         );
+      case 'ui_tap':
+        return _executeUiTap(tree);
       case 'undo':
         return const ExecutionResult(intentCode: 'undo');
       case 'unknown':
       default:
         return const ExecutionResult(intentCode: 'unknown');
     }
+  }
+
+  Future<ExecutionResult> _executeUiTap(SemanticTree? tree) async {
+    UiMatchResult? match;
+    var readTime = Duration.zero;
+    var matchTime = Duration.zero;
+    if (tree != null) {
+      final stopwatch = Stopwatch()..start();
+      await _uiTree?.tapWhere((root) {
+        readTime = stopwatch.elapsed;
+        final result = _uiMatcher.match(tree, root);
+        matchTime = stopwatch.elapsed - readTime;
+        match = result;
+        return result.status == UiMatchStatus.found ? result.best!.node : null;
+      });
+    }
+
+    final result = match;
+    if (result == null) {
+      return const ExecutionResult(
+        intentCode: 'ui_tap',
+        message: 'Не удалось прочитать экран',
+        data: {'status': 'unavailable'},
+      );
+    }
+
+    for (final c in result.candidates.take(3)) {
+      debugPrint('[UiTree] ${c.score.toStringAsFixed(2)} "${c.node.title}"');
+    }
+
+    final best = result.best;
+    final message = switch (result.status) {
+      UiMatchStatus.found => 'Нажимаю: ${best!.node.title}',
+      UiMatchStatus.ambiguous =>
+        'Нашёл несколько похожих элементов. Уточните, например: '
+            'нажми удалить у задачи и её название',
+      UiMatchStatus.notFound => 'Не нашёл такой элемент на экране',
+    };
+    return ExecutionResult(
+      intentCode: 'ui_tap',
+      message: message,
+      data: {
+        'status': result.status.name,
+        'element': best?.node.title,
+        'score': best?.score ?? 0.0,
+        'second_score': result.candidates.length > 1
+            ? result.candidates[1].score
+            : null,
+        'candidates': result.candidates.length,
+        'read_time': readTime,
+        'match_time': matchTime,
+      },
+    );
   }
 
   Future<ExecutionResult> _executeShowTasks(SemanticCommand command) async {

@@ -15,11 +15,35 @@ class VoiceServiceImpl implements VoiceService {
   bool _ttsReady = false;
   bool _deliveredFinal = false;
 
+  /// Колбэк текущей сессии; вызывается не более одного раза.
+  void Function()? _onEndedWithoutResult;
+
+  /// Сессия реально началась — отсекает запоздалый `done` от предыдущей.
+  bool _sessionStarted = false;
+
+  void _handleStatus(String status) {
+    debugPrint('[Voice] STT status: $status');
+    if (status == SpeechToText.listeningStatus) {
+      _sessionStarted = true;
+    } else if (status == SpeechToText.doneStatus && _sessionStarted) {
+      _notifyEndedWithoutResult();
+    }
+  }
+
+  void _notifyEndedWithoutResult() {
+    final callback = _onEndedWithoutResult;
+    _onEndedWithoutResult = null;
+    if (!_deliveredFinal) callback?.call();
+  }
+
   @override
   Future<bool> init() async {
     final speechOk = await _speech.initialize(
-      onError: (e) => debugPrint('[Voice] STT error: ${e.errorMsg}'),
-      onStatus: (s) => debugPrint('[Voice] STT status: $s'),
+      onError: (e) {
+        debugPrint('[Voice] STT error: ${e.errorMsg}');
+        _notifyEndedWithoutResult();
+      },
+      onStatus: _handleStatus,
     );
     if (!_ttsReady) {
       await _tts.setLanguage('ru-RU');
@@ -34,11 +58,17 @@ class VoiceServiceImpl implements VoiceService {
   Future<void> startListening(
     void Function(String text) onResult, {
     void Function(String partial)? onPartial,
+    void Function()? onEndedWithoutResult,
   }) async {
     final ok = await init();
-    if (!ok || !_speech.isAvailable) return;
+    if (!ok || !_speech.isAvailable) {
+      onEndedWithoutResult?.call();
+      return;
+    }
 
     _deliveredFinal = false;
+    _sessionStarted = false;
+    _onEndedWithoutResult = onEndedWithoutResult;
 
     await _speech.listen(
       onResult: (SpeechRecognitionResult result) {

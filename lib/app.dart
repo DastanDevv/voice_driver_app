@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'core/experiment/experiment_file.dart';
+import 'core/experiment/experiment_logger.dart';
 import 'core/semantic/command_executor.dart';
 import 'core/semantic/semantic_command_runner.dart';
+import 'core/ui_tree/flutter_ui_tree_controller.dart';
 import 'core/voice/voice_command_coordinator.dart';
 import 'core/voice/voice_service_impl.dart';
 import 'features/chat/presentation/cubit/chat_cubit.dart';
@@ -44,9 +47,13 @@ class _SmartTaskAssistantAppState extends State<SmartTaskAssistantApp> {
     _chatCubit = ChatCubit();
     _themeCubit = ThemeCubit();
     _commandRunner = SemanticCommandRunner(
-      executor: CommandExecutor(_taskCubit),
+      executor: CommandExecutor(
+        _taskCubit,
+        uiTree: const FlutterUiTreeController(),
+      ),
       onCommandResolved: (raw, cmd, tree) =>
           _historyCubit.record(raw, cmd, tree),
+      onOutcome: ExperimentLogger(resolveExperimentFile).log,
     );
     _voiceCoordinator = VoiceCommandCoordinator(
       voice: VoiceServiceImpl(),

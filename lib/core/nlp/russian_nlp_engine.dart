@@ -26,8 +26,55 @@ class RussianNlpEngine {
   );
 
   static final RegExp _completeTaskWithNameRe = RegExp(
-    r'(?:выполни|выполните|отметь|отметьте|заверши|завершите)\s+задач(?:у|а|и)\s+(.+)',
+    r'(?:^|\s)(?:выполни|выполните|отметь|отметьте|заверши|завершите)\s+(?:задач(?:у|а|и)\s+)?(.+)',
     caseSensitive: false,
+  );
+
+  /// «отметь X [как] выполненной» — статус, а не часть названия.
+  static final RegExp _doneStatusRe = RegExp(
+    r'(?:^|\s)(?:как\s+)?(?:(?:выполнен|завершен|сделан)[а-я]*|готов(?:а|о|ой|ую|ая|ое)?)(?=\s|$)',
+  );
+
+  /// Слова, которые означают «без названия»: «выполни последнюю задачу».
+  static final RegExp _unnamedTaskRe = RegExp(
+    r'(?:^|\s)(?:задач[а-я]*|последн[а-я]*)(?=\s|$)',
+  );
+
+  /// «напомни [мне] X» — создание задачи без слова «задача».
+  static final RegExp _createImplicitRe = RegExp(
+    r'^(?:напомни|напомните|запиши|запишите|запланируй|запланируйте|добавь|добавьте)(?:\s+мне)?\s+(?:(?:о|об|про|что)\s+)?(.+)$',
+  );
+
+  /// Слова, понятные парсеру; по ним считается [_coverage].
+  static final RegExp _knownTokenRe = RegExp(
+    r'^(?:созда|добав|напомни|запиш|заплан|покаж|откро|вывед|выполн|отмет|заверш|'
+    r'удали|убер|помо[гщ]|уме|какие|сколько|количеств|числ|посчит|подсчит|остал|'
+    r'очист|готов|сделан|перейди|переключ|включи|смени|постав|сделай|темн|светл|'
+    r'ночн|дневн|бел|режим|отмен|верн|обратно|назад|найди|поищи|ищи|задач|задани|'
+    r'команд|спис|аналитик|статистик|лаборатор|nlp|истори|чат|диалог|архитект|граф|'
+    r'важн|срочн|сегодня|завтра|послезавтра|следующ|недел|через|час|последн|экран|'
+    r'вкладк|нажми|жми|тапни|кликни|кнопк|\d)'
+    r'|^(?:тем[ауы]|что|ты|только|все|на|в|у|и|к|о|об|про|как|для|напротив)$',
+  );
+
+  static const Set<String> _politeTokens = {
+    'пожалуйста', 'мне', 'ка', 'будь', 'добр', 'добра',
+  };
+
+  static final RegExp _nonWordRe = RegExp(r'[^a-zа-я0-9]+');
+
+  static const List<String> _freeTextFields = [
+    'title', 'title_query', 'query', 'ui_target', 'ui_scope',
+  ];
+
+  /// «нажми [на] [кнопку] X»
+  static final RegExp _uiTapRe = RegExp(
+    r'^(?:нажми|нажмите|жми|тапни|тапните|кликни|кликните)\s+(?:на\s+)?(?:кнопк(?:у|а)\s+)?(.+)$',
+  );
+
+  /// «X у задачи Y» — Y уточняет, в какой карточке искать X.
+  static final RegExp _uiScopeRe = RegExp(
+    r'^(.+?)\s+(?:у|для|в|напротив)\s+задач(?:и|е|у)\s+(.+)$',
   );
 
   static const List<String> _showRoots = [
@@ -129,21 +176,26 @@ class RussianNlpEngine {
     if (payload == null) return null;
     return SemanticCommand(
       intentCode: 'unknown',
-      entities: Map<String, dynamic>.from(payload),
-      confidence: 0.6,
+      entities: Map<String, dynamic>.from(payload),
     );
   }
 
   SemanticCommand parse(String text) {
     final normalized = normalize(text);
 
-    final fragment = _tryShortContextFragment(normalized);
+    final fragment = _withCoverage(
+      _tryShortContextFragment(normalized),
+      normalized,
+    );
     if (fragment != null) {
       _log(normalized, fragment);
       return fragment;
     }
 
-    final cmd = _tryHelp(normalized)
+    // Нажатие проверяется первым: «нажми отмена» — это кнопка, а не undo.
+    final cmd = _tryUiTap(normalized)
+        ?? _tryCreateImplicit(normalized)
+        ?? _tryHelp(normalized)
         ?? _tryUndo(normalized)
         ?? _tryThemeToggle(normalized)
         ?? _tryNavigate(normalized)
@@ -158,12 +210,44 @@ class RussianNlpEngine {
         ?? _tryShowTasks(normalized)
         ?? const SemanticCommand(
             intentCode: 'unknown',
-            entities: <String, dynamic>{},
-            confidence: 0,
+            entities: <String, dynamic>{},
           );
 
-    _log(normalized, cmd);
-    return cmd;
+    final scored = _withCoverage(cmd, normalized)!;
+    _log(normalized, scored);
+    return scored;
+  }
+
+  /// Уверенность разбора — доля слов фразы, которые парсер понял или
+  /// отнёс к параметру. Это эвристика полноты, а не вероятность.
+  SemanticCommand? _withCoverage(SemanticCommand? cmd, String normalized) {
+    if (cmd == null) return null;
+    return SemanticCommand(
+      intentCode: cmd.intentCode,
+      entities: cmd.entities,
+      confidence: _coverage(cmd, normalized),
+    );
+  }
+
+  double _coverage(SemanticCommand cmd, String normalized) {
+    if (cmd.intentCode == 'unknown' && cmd.entities.isEmpty) return 0;
+    Iterable<String> words(String s) =>
+        s.split(_nonWordRe).where((w) => w.isNotEmpty);
+
+    final tokens =
+        words(normalized).where((w) => !_politeTokens.contains(w)).toList();
+    if (tokens.isEmpty) return 0;
+    final freeText = <String>{
+      for (final field in _freeTextFields)
+        if (cmd.entities[field] case final String value) ...words(value),
+    };
+    final understood = tokens.where(
+      (w) =>
+          freeText.contains(w) ||
+          _wordNumbers.containsKey(w) ||
+          _knownTokenRe.hasMatch(w),
+    );
+    return understood.length / tokens.length;
   }
 
   void _log(String normalized, SemanticCommand cmd) {
@@ -228,16 +312,14 @@ class RussianNlpEngine {
     if (!s.contains('задач')) return null;
 
     final match = _createTaskRe.firstMatch(s);
-    late final String rawTitle;
-    var confidence = 0.9;
+    late final String rawTitle;
 
     if (match != null) {
       rawTitle = match.group(1)?.trim() ?? '';
     } else {
       final fb = _fallbackCreateTitle(s);
       if (fb == null) return null;
-      rawTitle = fb;
-      confidence = 0.6;
+      rawTitle = fb;
     }
 
     if (rawTitle.isEmpty) return _unknown();
@@ -252,8 +334,20 @@ class RussianNlpEngine {
     entities['title'] = title;
     return SemanticCommand(
       intentCode: 'create_task',
-      entities: entities,
-      confidence: confidence,
+      entities: entities,
+    );
+  }
+
+  SemanticCommand? _tryCreateImplicit(String s) {
+    final match = _createImplicitRe.firstMatch(s);
+    if (match == null || s.contains('задач')) return null;
+    final entities = extractDate(s);
+    extractPriority(s, entities);
+    final title = extractTitle(match.group(1)!, entities);
+    if (title.isEmpty) return null;
+    return SemanticCommand(
+      intentCode: 'create_task',
+      entities: {...entities, 'title': title},
     );
   }
 
@@ -274,12 +368,15 @@ class RussianNlpEngine {
   SemanticCommand? _tryCompleteTaskByName(String s) {
     final match = _completeTaskWithNameRe.firstMatch(s);
     if (match == null) return null;
-    final query = _cleanTaskQuery(match.group(1)?.trim() ?? '');
+    final name = match
+        .group(1)!
+        .replaceAll(_doneStatusRe, ' ')
+        .replaceAll(_unnamedTaskRe, ' ');
+    final query = _cleanTaskQuery(name);
     if (query.isEmpty) return null;
     return SemanticCommand(
       intentCode: 'complete_task',
-      entities: <String, dynamic>{'title_query': query},
-      confidence: 0.85,
+      entities: <String, dynamic>{'title_query': query},
     );
   }
 
@@ -288,8 +385,7 @@ class RussianNlpEngine {
       if (s.contains(root)) {
         return const SemanticCommand(
           intentCode: 'complete_task',
-          entities: <String, dynamic>{},
-          confidence: 0.9,
+          entities: <String, dynamic>{},
         );
       }
     }
@@ -305,8 +401,7 @@ class RussianNlpEngine {
     if (query.isEmpty) return null;
     return SemanticCommand(
       intentCode: 'delete_task',
-      entities: <String, dynamic>{'title_query': query},
-      confidence: 0.85,
+      entities: <String, dynamic>{'title_query': query},
     );
   }
 
@@ -316,8 +411,7 @@ class RussianNlpEngine {
     if (s.contains('задач') || s.contains('последн')) {
       return const SemanticCommand(
         intentCode: 'delete_task',
-        entities: <String, dynamic>{},
-        confidence: 0.9,
+        entities: <String, dynamic>{},
       );
     }
     return null;
@@ -336,8 +430,7 @@ class RussianNlpEngine {
 
     return SemanticCommand(
       intentCode: 'show_tasks',
-      entities: entities,
-      confidence: 0.9,
+      entities: entities,
     );
   }
 
@@ -350,8 +443,7 @@ class RussianNlpEngine {
     if (query.isEmpty) return null;
     return SemanticCommand(
       intentCode: 'search_task',
-      entities: <String, dynamic>{'query': query},
-      confidence: 0.9,
+      entities: <String, dynamic>{'query': query},
     );
   }
 
@@ -362,8 +454,7 @@ class RussianNlpEngine {
       if (s.contains(root)) {
         return const SemanticCommand(
           intentCode: 'count_tasks',
-          entities: <String, dynamic>{},
-          confidence: 0.95,
+          entities: <String, dynamic>{},
         );
       }
     }
@@ -377,8 +468,7 @@ class RussianNlpEngine {
       if (s.contains(root)) {
         return const SemanticCommand(
           intentCode: 'help',
-          entities: <String, dynamic>{},
-          confidence: 1.0,
+          entities: <String, dynamic>{},
         );
       }
     }
@@ -392,8 +482,7 @@ class RussianNlpEngine {
       if (s.contains(root)) {
         return const SemanticCommand(
           intentCode: 'clear_completed',
-          entities: <String, dynamic>{},
-          confidence: 0.9,
+          entities: <String, dynamic>{},
         );
       }
     }
@@ -412,8 +501,7 @@ class RussianNlpEngine {
       if (s.contains(entry.key)) {
         return SemanticCommand(
           intentCode: 'navigate',
-          entities: <String, dynamic>{'target': entry.value},
-          confidence: 0.95,
+          entities: <String, dynamic>{'target': entry.value},
         );
       }
     }
@@ -429,8 +517,7 @@ class RussianNlpEngine {
         if (s.contains(root)) {
           return const SemanticCommand(
             intentCode: 'theme_toggle',
-            entities: <String, dynamic>{'theme': 'dark'},
-            confidence: 0.95,
+            entities: <String, dynamic>{'theme': 'dark'},
           );
         }
       }
@@ -438,13 +525,28 @@ class RussianNlpEngine {
         if (s.contains(root)) {
           return const SemanticCommand(
             intentCode: 'theme_toggle',
-            entities: <String, dynamic>{'theme': 'light'},
-            confidence: 0.95,
+            entities: <String, dynamic>{'theme': 'light'},
           );
         }
       }
     }
     return null;
+  }
+
+  // ─── Intent: ui_tap ──────────────────────────────────────────────
+
+  SemanticCommand? _tryUiTap(String s) {
+    final match = _uiTapRe.firstMatch(s);
+    if (match == null) return null;
+    final phrase = match.group(1)!.trim();
+    final scoped = _uiScopeRe.firstMatch(phrase);
+    return SemanticCommand(
+      intentCode: 'ui_tap',
+      entities: <String, dynamic>{
+        'ui_target': scoped?.group(1) ?? phrase,
+        'ui_scope': ?scoped?.group(2),
+      },
+    );
   }
 
   // ─── Intent: undo ────────────────────────────────────────────────
@@ -454,8 +556,7 @@ class RussianNlpEngine {
       if (s == root || s.startsWith('$root ') || s.endsWith(' $root')) {
         return const SemanticCommand(
           intentCode: 'undo',
-          entities: <String, dynamic>{},
-          confidence: 0.9,
+          entities: <String, dynamic>{},
         );
       }
     }
@@ -480,8 +581,7 @@ class RussianNlpEngine {
 
   static SemanticCommand _unknown() => const SemanticCommand(
         intentCode: 'unknown',
-        entities: <String, dynamic>{},
-        confidence: 0,
+        entities: <String, dynamic>{},
       );
 
   static String _stripDatePhrases(String t, Map<String, dynamic> e) {
